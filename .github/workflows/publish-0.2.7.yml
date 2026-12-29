@@ -1,0 +1,38 @@
+name: Publish verified Lekh 0.2.7
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-0.2.7.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Publish previously verified package
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh run view 52471705788 --json conclusion --jq .conclusion)" = success
+          test "$(gh run view 52471705788 --json headSha --jq .headSha)" = ab7f6b59439910fa59deb1e25674a72580e4a742
+          if gh release view v0.2.7 >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite."
+            exit 1
+          fi
+          gh run download 52471705788 --name jatayu-lekh-debian-amd64 --dir dist
+          cd dist
+          sha256sum --strict -c SHA256SUMS
+          test "$(dpkg-deb -f jatayu-lekh_0.2.7_amd64.deb Package)" = jatayu-lekh
+          test "$(dpkg-deb -f jatayu-lekh_0.2.7_amd64.deb Version)" = 0.2.7
+          test "$(dpkg-deb -f jatayu-lekh_0.2.7_amd64.deb Architecture)" = amd64
+          gh release create v0.2.7 jatayu-lekh_0.2.7_amd64.deb SHA256SUMS \
+            --target ab7f6b59439910fa59deb1e25674a72580e4a742 \
+            --title "Jatayu Lekh 0.2.7" \
+            --notes "Debian 13 amd64. Adds Copy Markdown Source and Copy Formatted Markdown (Ctrl+Alt+C), preserves rich clipboard data from the Markdown preview, and maintains plain-text editing. External image references are intentionally omitted. Built and tested in Actions run 52471705788; maintainer confirmed runtime working on JatayuOS."

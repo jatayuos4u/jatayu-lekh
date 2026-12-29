@@ -28,6 +28,8 @@ The status bar shows the cursor position and live counts for the active document
 ## 4. Preview Markdown and open HTML
 
 - For Markdown, choose **Tools → Markdown Preview** to show a live preview beside the source. Choose it again to close the preview.
+- Select text in the source and choose **Edit → Copy Markdown Source** to preserve Markdown syntax. Without a selection the entire source is copied.
+- Choose **Edit → Copy Formatted Markdown** (Ctrl+Alt+C) to copy the selection, or the entire document if no selection, as HTML plus plain text. Paste normally into a rich-text application such as LibreOffice Writer. In a Markdown preview, Ctrl+C copies selected rendered text. Plain-text destinations receive text without formatting; external image references are omitted.
 - For HTML, save your edits to an `.html` or `.htm` file and choose **Tools → Open HTML in Browser**. To see later edits, save again and refresh the browser.
 
 ## 5. Recover a draft or handle changes on disk
