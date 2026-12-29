@@ -26,7 +26,7 @@ Open **Jatayu Lekh** from the KDE application menu or run `jatayu-lekh`.
 - **Text and Command modes** with shared tabs, split editing, line numbers, and a command palette.
 - **Editing tools** including Find and Replace, English spellcheck, and live word, character, and paragraph counts.
 - **Draft recovery and disk-change review** to recover unsaved work or compare a draft with a file changed by another app.
-- **Markdown preview** beside the source, browser opening for saved HTML, and PDF export through the Print dialog.
+- **Markdown preview** beside the source, explicit Markdown source and formatted HTML/plain-text clipboard options (0.2.7 candidate), browser opening for saved HTML, and PDF export through the Print dialog.
 - **Large-file viewer** with search and Follow End for growing logs.
 - **English and Hindi interface and offline user guide.** Press **F1** to open the guide.
 

@@ -144,9 +144,53 @@ static TextCounts countText(const QString &text)
     return counts;
 }
 
+// Keep the clipboard self-contained: never export a reference to an external image.
+static const auto markdownFeatures = QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub) |
+    QTextDocument::MarkdownNoHTML;
+
+class ClipboardDocument : public QTextDocument {
+protected:
+    QVariant loadResource(int, const QUrl &) override { return {}; }
+};
+
+static QMimeData *richMarkdownMime(const QTextDocumentFragment &fragment)
+{
+    ClipboardDocument safe;
+    QTextCursor cursor(&safe);
+    cursor.insertFragment(fragment);
+    for (int pos = safe.characterCount() - 2; pos >= 0; --pos) {
+        if (safe.characterAt(pos) == QChar::ObjectReplacementCharacter) {
+            cursor.setPosition(pos);
+            cursor.deleteChar();
+        }
+    }
+    auto mime = new QMimeData;
+    mime->setHtml(safe.toHtml());
+    mime->setText(safe.toPlainText());
+    return mime;
+}
+
+static QMimeData *markdownSourceMime(const QString &source)
+{
+    auto mime = new QMimeData;
+    mime->setText(source);
+    mime->setData("text/markdown", source.toUtf8());
+    return mime;
+}
+
+static QMimeData *formattedMarkdownMime(const QString &source)
+{
+    ClipboardDocument rendered;
+    rendered.setMarkdown(source, markdownFeatures);
+    return richMarkdownMime(QTextDocumentFragment(&rendered));
+}
+
 class MarkdownPreview : public QTextBrowser {
 protected:
     QVariant loadResource(int, const QUrl &) override { return {}; }
+    QMimeData *createMimeDataFromSelection() const override {
+        return richMarkdownMime(textCursor().selection());
+    }
 };
 
 class Editor : public QPlainTextEdit {
@@ -385,9 +429,17 @@ public:
         action(edit, tr("Undo"), QKeySequence::Undo, [this] { if (auto e = activeEditor()) e->undo(); });
         action(edit, tr("Redo"), QKeySequence::Redo, [this] { if (auto e = activeEditor()) e->redo(); });
         action(edit, tr("Cut"), QKeySequence::Cut, [this] { if (auto e = activeEditor()) e->cut(); });
-        action(edit, tr("Copy"), QKeySequence::Copy, [this] { if (auto e = activeEditor()) e->copy(); });
+        action(edit, tr("Copy"), QKeySequence::Copy, [this] {
+            if (auto preview = focusedPreview()) preview->copy();
+            else if (auto e = activeEditor()) e->copy();
+        });
+        action(edit, tr("Copy Markdown Source"), {}, [this] { copyMarkdown(false); });
+        action(edit, tr("Copy Formatted Markdown"), QKeySequence("Ctrl+Alt+C"), [this] { copyMarkdown(true); });
         action(edit, tr("Paste"), QKeySequence::Paste, [this] { if (auto e = activeEditor()) e->paste(); });
-        action(edit, tr("Select All"), QKeySequence::SelectAll, [this] { if (auto e = activeEditor()) e->selectAll(); });
+        action(edit, tr("Select All"), QKeySequence::SelectAll, [this] {
+            if (auto preview = focusedPreview()) preview->selectAll();
+            else if (auto e = activeEditor()) e->selectAll();
+        });
         action(edit, tr("Find"), QKeySequence::Find, [this] { showFind(false); });
         action(edit, tr("Replace"), QKeySequence("Ctrl+H"), [this] { showFind(true); });
         action(edit, tr("Find Next"), QKeySequence::FindNext, [this] { findNext(); });
@@ -508,6 +560,22 @@ public:
 
     bool smokeTest()
     {
+        const QString markdown = "# Heading\n\n**Bold** and *italic*\n\n- First\n- Second\n\n| A | B |\n| --- | --- |\n| one | two |\n\n![external](https://example.invalid/image.png)";
+        std::unique_ptr<QMimeData> raw(markdownSourceMime(markdown));
+        std::unique_ptr<QMimeData> rich(formattedMarkdownMime(markdown));
+        if (raw->text() != markdown || raw->data("text/markdown") != markdown.toUtf8() ||
+            !rich->hasHtml() || !rich->text().contains("Bold and italic") ||
+            !rich->html().contains("<h1") || !rich->html().contains("<table") ||
+            rich->html().contains("example.invalid/image.png"))
+            return false;
+        MarkdownPreview preview;
+        preview.document()->setMarkdown("**Bold** and *italic*", markdownFeatures);
+        preview.selectAll();
+        preview.copy();
+        const auto copied = QApplication::clipboard()->mimeData();
+        if (!copied || !copied->hasHtml() || copied->text().trimmed() != "Bold and italic" ||
+            !copied->html().contains("font-weight"))
+            return false;
         QTemporaryDir files;
         if (!files.isValid()) return false;
         const auto documentPath = files.filePath("draft.txt");
@@ -625,6 +693,33 @@ private:
             return edit;
         if (auto d = current()) return d->editor;
         return nullptr;
+    }
+
+    MarkdownPreview *focusedPreview() const
+    {
+        const auto d = current();
+        auto focus = QApplication::focusWidget();
+        if (!d || !d->preview || !focus) return nullptr;
+        auto preview = static_cast<MarkdownPreview *>(d->preview.data());
+        return (focus == preview || preview->isAncestorOf(focus)) ? preview : nullptr;
+    }
+
+    void copyMarkdown(bool formatted)
+    {
+        if (formatted) {
+            if (auto preview = focusedPreview(); preview && preview->textCursor().hasSelection()) {
+                preview->copy();
+                return;
+            }
+        }
+        const auto editor = activeEditor();
+        if (!editor) return;
+        auto cursor = editor->textCursor();
+        auto source = cursor.hasSelection() ? cursor.selectedText() : editor->toPlainText();
+        source.replace(QChar::ParagraphSeparator, '\n');
+        if (source.isEmpty()) return;
+        QApplication::clipboard()->setMimeData(formatted ? formattedMarkdownMime(source) : markdownSourceMime(source));
+        statusBar()->showMessage(formatted ? tr("Formatted Markdown copied") : tr("Markdown source copied"), 3000);
     }
 
     QString title(const Document *d) const
@@ -1409,9 +1504,7 @@ private:
         preview->setOpenLinks(false);
         d->views->addWidget(preview);
         const auto render = [editor = d->editor, preview] {
-            const auto features = QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub) |
-                QTextDocument::MarkdownNoHTML;
-            preview->document()->setMarkdown(editor->toPlainText(), features);
+            preview->document()->setMarkdown(editor->toPlainText(), markdownFeatures);
         };
         connect(d->editor, &QPlainTextEdit::textChanged, preview, render);
         render();
@@ -1763,7 +1856,7 @@ int main(int argc, char **argv)
     }
     QCoreApplication::setOrganizationName("JatayuOS");
     QCoreApplication::setApplicationName(smoke ? "Jatayu Lekh Test" : "Jatayu Lekh");
-    QCoreApplication::setApplicationVersion("0.2.6");
+    QCoreApplication::setApplicationVersion("0.2.7");
     QApplication::setDesktopFileName("in.jatayuos.Lekh");
     HindiTranslator hindi;
     if (QSettings().value("language", "en").toString() == "hi")
